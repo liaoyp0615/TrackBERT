@@ -6,10 +6,12 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.patches import Circle
 import os
 
+
 distinct_colors = [
-    '#FF0000', '#FFA500', '#FFFF00', '#008000', '#00FFFF',
-    '#0000FF', '#800080', '#FFC0CB', '#000000', '#A52A2A'
+'#FF0000', '#FFA500', '#FFFF00', '#008000', '#00FFFF',
+'#0000FF', '#800080', '#FFC0CB', '#000000', '#A52A2A'
 ]
+
 
 def process_file_and_plot(file_path, pdf, is_data=False):
     column_names = [
@@ -19,8 +21,26 @@ def process_file_and_plot(file_path, pdf, is_data=False):
 
     try:
         from io import StringIO
+        # ========== 【修改1】提取 decay_length 和 is_barrel 元数据并过滤 ==========
+        decay_length = None
+        is_barrel = None
+        lines = []
         with open(file_path, 'r') as fh:
-            lines = [l for l in fh if not l.startswith('decay_length:')]
+            for line in fh:
+                stripped = line.strip()
+                if stripped.startswith('decay_length:'):
+                    try:
+                        decay_length = float(stripped.split(':', 1)[1])
+                    except (ValueError, IndexError):
+                        pass
+                elif stripped.startswith('is_barrel:'):
+                    try:
+                        is_barrel = int(stripped.split(':', 1)[1])
+                    except (ValueError, IndexError):
+                        pass
+                else:
+                    lines.append(line)
+
         df = pd.read_csv(
             StringIO(''.join(lines)),
             sep=r'\s+|,',
@@ -31,6 +51,7 @@ def process_file_and_plot(file_path, pdf, is_data=False):
     except Exception as e:
         print(f"Read failed {file_path}: {e}")
         return None
+
 
     # ===================== 正确查找所有 SEP 行 =====================
     sep_rows = df[
@@ -43,7 +64,6 @@ def process_file_and_plot(file_path, pdf, is_data=False):
     track_list = []
 
     # ===================== 【修复1】严格按 SEP 分割 =====================
-    # has_sep = False # TEST: draw for data
     if has_sep:
         parts = []
         prev = 0
@@ -71,6 +91,7 @@ def process_file_and_plot(file_path, pdf, is_data=False):
         noise = df.copy()
         noise = noise.drop_duplicates(subset=['layer', 'wire'])
 
+
     # ===================== 【修复2】提取所有真实 Track =====================
     true_unique = df.drop_duplicates(subset=['layer', 'wire'])
     true_track_ids = sorted([t for t in true_unique['trackIndex'].unique() if t >= 1 and t != 999.0])
@@ -79,6 +100,7 @@ def process_file_and_plot(file_path, pdf, is_data=False):
         t = true_unique[true_unique['trackIndex'] == tid]
         if len(t) >= 3:
             true_tracks.append(t)
+
 
     # ===================== 【修复3】多对多最优匹配 =====================
     track_metrics = []
@@ -129,6 +151,7 @@ def process_file_and_plot(file_path, pdf, is_data=False):
             'matched_true_df': true_tracks[best_true_idx] if best_match else None
         })
 
+
     # ===================== 绘图 =====================
     fig, ax = plt.subplots(figsize=(6, 6))
     ax.add_patch(Circle((0, 0), 0.81, fill=False, color='black', alpha=0.5))
@@ -161,11 +184,11 @@ def process_file_and_plot(file_path, pdf, is_data=False):
             if not correct.empty:
                 # 灰色底层实心圆
                 ax.scatter(correct['middleX']/100, correct['middleY']/100,
-                        color=color, marker='.', s=20)
+                           color=color, marker='.', s=20)
                 # 外层彩色空心圆环
                 ax.scatter(correct['middleX']/100, correct['middleY']/100,
-                        facecolors='none', edgecolors=color, marker='o', s=25, linewidth=1.0,
-                        label=f'T{i+1} correct ({len(correct)})')
+                           facecolors='none', edgecolors=color, marker='o', s=25, linewidth=1.0,
+                           label=f'T{i+1} correct ({len(correct)})')
 
             if not wrong.empty:
                 ax.scatter(wrong['middleX']/100, wrong['middleY']/100,
@@ -186,12 +209,22 @@ def process_file_and_plot(file_path, pdf, is_data=False):
     ax.set_ylim(-0.81, 0.81)
     ax.set_xlabel('X (m)')
     ax.set_ylabel('Y (m)')
-    ax.set_title(f'File: {os.path.basename(file_path)}', fontsize=10)
+    # ========== 【修改2】标题增加 is_barrel 标记 ==========
+    title_str = f'File: {os.path.basename(file_path)}'
+    if is_barrel is not None:
+        title_str += f' | is_barrel: {is_barrel}'
+    ax.set_title(title_str, fontsize=10)
     ax.legend(fontsize=7, loc='upper right')
 
     # 显示每个 Track 的效率和纯度
     if (has_sep or is_data) and track_metrics:
         text_lines = []
+        # 可选：在信息框里补充 decay_length 和 is_barrel
+        if decay_length is not None:
+            text_lines.append(f'decay_length: {decay_length:.2f}')
+        if is_barrel is not None:
+            text_lines.append(f'is_barrel: {is_barrel}')
+
         for i, tm in enumerate(track_metrics):
             eps = tm['eff'] * 100
             eps_err = tm['eff_err'] * 100
@@ -206,8 +239,11 @@ def process_file_and_plot(file_path, pdf, is_data=False):
     plt.close()
 
     if has_sep or is_data:
+        # ========== 【修改3】返回结果增加元数据字段 ==========
         return {
             'filename': os.path.basename(file_path),
+            'is_barrel': is_barrel,
+            'decay_length': decay_length,
             'n_pred': len(track_list),
             'n_true': len(true_tracks),
             'metrics': track_metrics
@@ -215,6 +251,7 @@ def process_file_and_plot(file_path, pdf, is_data=False):
     else:
         print(f" -> Pure noise: {os.path.basename(file_path)}")
         return None
+
 
 
 def plot_summary(all_metrics, dist_pdf):
@@ -275,6 +312,7 @@ def plot_summary(all_metrics, dist_pdf):
     plt.close()
 
 
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--input', nargs='+', required=True)
@@ -298,6 +336,7 @@ def main():
 
     print(f'\nDone: {args.output}')
     print(f'Summary: {dist_file}')
+
 
 if __name__ == '__main__':
     main()
